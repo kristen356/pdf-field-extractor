@@ -622,7 +622,10 @@ body.field-editor-open #closeFieldEditor{display:inline-flex}
       <div class="panel-head">
         <span class="step">1</span>
         <h2 id="p1">创作模板</h2>
-        <span class="panel-sub">样本 PDF 第 1 页</span>
+        <span class="panel-sub" id="pageStatus">样本 PDF</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="prevPage" disabled>上一页</button>
+        <span class="badge" id="pageIndicator">0 / 0</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="nextPage" disabled>下一页</button>
         <button type="button" class="btn btn-ghost btn-sm fullscreen-btn" id="openFieldEditor" disabled>展开框选</button>
         <button type="button" class="btn btn-ghost btn-sm fullscreen-btn" id="closeFieldEditor">完成框选</button>
       </div>
@@ -924,7 +927,9 @@ window.__LIB__ = (function () {
    * ========================================================= */
   const state = {
     doc: null,            // 样本 PDF document
-    page: null,           // 样本 PDF 第 1 页
+    page: null,           // 样本 PDF 当前页
+    pageNumber: 1,
+    pageCount: 0,
     viewport: null,       // 当前渲染用的 viewport（含 scale）
     renderTask: null,
     fields: [],           // [{id, name, x1, y1, x2, y2}]  PDF 坐标（左下原点）
@@ -1051,7 +1056,10 @@ window.__LIB__ = (function () {
 
       if (state.doc) { try { state.doc.destroy(); } catch (e) {} }
       state.doc = doc;
-      state.page = await doc.getPage(1);
+      state.pageCount = doc.numPages;
+      state.pageNumber = 1;
+      state.page = await doc.getPage(state.pageNumber);
+      updatePageControls();
 
       $('canvasEmpty').hidden = true;
       $('canvasHolder').hidden = false;
@@ -1066,6 +1074,29 @@ window.__LIB__ = (function () {
       toast('样本 PDF 加载失败：' + (err && err.message ? err.message : err), 'err');
     }
   }
+
+  function updatePageControls() {
+    const hasDoc = !!state.doc && state.pageCount > 0;
+    $('pageIndicator').textContent = hasDoc ? (state.pageNumber + ' / ' + state.pageCount) : '0 / 0';
+    $('pageStatus').textContent = hasDoc ? ('样本 PDF 第 ' + state.pageNumber + ' 页') : '样本 PDF';
+    $('prevPage').disabled = !hasDoc || state.pageNumber <= 1;
+    $('nextPage').disabled = !hasDoc || state.pageNumber >= state.pageCount;
+  }
+
+  async function goToPage(pageNumber) {
+    if (!state.doc || state.busy) return;
+    const target = Math.max(1, Math.min(state.pageCount, pageNumber));
+    if (target === state.pageNumber && state.page) return;
+    state.pageNumber = target;
+    state.page = await state.doc.getPage(target);
+    updatePageControls();
+    await renderPage();
+    renderFields();
+    drawOverlay();
+  }
+
+  $('prevPage').addEventListener('click', () => goToPage(state.pageNumber - 1));
+  $('nextPage').addEventListener('click', () => goToPage(state.pageNumber + 1));
 
   async function renderPage() {
     if (!state.page) return;
@@ -1151,6 +1182,7 @@ window.__LIB__ = (function () {
 
     // 已有字段框
     state.fields.forEach((f, i) => {
+      if ((f.pageNumber || 1) !== state.pageNumber) return;
       const r = pdfRectToCss(f);
       if (r.w <= 0 || r.h <= 0) return;
 
@@ -1253,6 +1285,7 @@ window.__LIB__ = (function () {
     state.fields.push({
       id: uid(),
       name: nextFieldName(),
+      pageNumber: state.pageNumber,
       x1: x1, y1: y1, x2: x2, y2: y2
     });
     renderFields();
@@ -1279,7 +1312,7 @@ window.__LIB__ = (function () {
     }
     box.innerHTML = state.fields.map((f, i) => `
       <div class="f-item">
-        <span class="f-idx">${i + 1}</span>
+        <span class="f-idx" title="第 ${f.pageNumber || 1} 页">P${f.pageNumber || 1}</span>
         <input class="f-input" type="text" data-id="${f.id}" value="${esc(f.name)}"
                placeholder="字段名" aria-label="第 ${i + 1} 个字段的名称" spellcheck="false">
         <button type="button" class="icon-btn" data-del="${f.id}"
@@ -1325,7 +1358,8 @@ window.__LIB__ = (function () {
 
   $('undoField').addEventListener('click', () => {
     if (state.busy || !state.fields.length) return;
-    state.fields.pop();
+    const idx = state.fields.map((f) => f.pageNumber || 1).lastIndexOf(state.pageNumber);
+    if (idx >= 0) state.fields.splice(idx, 1);
     renderFields();
     drawOverlay();
     updateStats();
@@ -1372,7 +1406,7 @@ window.__LIB__ = (function () {
     const base = state.page ? state.page.getViewport({ scale: 1 }) : null;
     const payload = {
       name: name,
-      fields: state.fields.map((f) => ({ name: f.name.trim(), x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2 })),
+      fields: state.fields.map((f) => ({ name: f.name.trim(), pageNumber: f.pageNumber || 1, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2 })),
       pageWidth: base ? base.width : null,
       pageHeight: base ? base.height : null,
       updatedAt: Date.now()
@@ -1444,7 +1478,7 @@ window.__LIB__ = (function () {
 
     // 应用
     state.fields = t.fields.map((f) => ({
-      id: uid(), name: f.name, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2
+      id: uid(), name: f.name, pageNumber: f.pageNumber || 1, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2
     }));
     $('templateName').value = t.name;
     renderFields();
@@ -1666,15 +1700,23 @@ window.__LIB__ = (function () {
     }).promise;
 
     try {
-      const page = await doc.getPage(1);                       // 只处理第 1 页
-      const vp = page.getViewport({ scale: 1 });               // 提取用 scale=1，坐标就是 PDF 单位
-      const textContent = await page.getTextContent({ disableCombineTextItems: true });
-      const chars = buildChars(textContent, vp);
-
-      if (!chars.length) {
-        throw new Error('该 PDF 第 1 页没有文字层（可能是扫描件）');
+      const pageCache = new Map();
+      const neededPages = [...new Set(fields.map((f) => f.pageNumber || 1))];
+      for (const pageNumber of neededPages) {
+        if (pageNumber > doc.numPages) {
+          pageCache.set(pageNumber, []);
+          continue;
+        }
+        const page = await doc.getPage(pageNumber);
+        const vp = page.getViewport({ scale: 1 });
+        const textContent = await page.getTextContent({ disableCombineTextItems: true });
+        pageCache.set(pageNumber, buildChars(textContent, vp));
       }
-      return fields.map((f) => collectFieldText(chars, f));
+      return fields.map((f) => {
+        const pageNumber = f.pageNumber || 1;
+        const chars = pageCache.get(pageNumber) || [];
+        return collectFieldText(chars, f);
+      });
     } finally {
       try { doc.destroy(); } catch (e) {}
     }
@@ -1696,7 +1738,7 @@ window.__LIB__ = (function () {
     if (!state.files.length) { toast('请先导入待处理的 PDF', 'warn'); return; }
 
     const fields = state.fields.map((f) => ({
-      name: f.name.trim(), x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2
+      name: f.name.trim(), pageNumber: f.pageNumber || 1, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2
     }));
 
     state.busy = true;
