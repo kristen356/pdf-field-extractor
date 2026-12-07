@@ -1,0 +1,1903 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 批量字段提取</title>
+<style>
+/* =========================================================
+   Design tokens — Data-Dense Dashboard 风格
+   色板：slate 中性 + 单一蓝色主色 + 琥珀色仅用于警示
+   所有前景/背景配对均 ≥ 4.5:1（WCAG AA）
+   ========================================================= */
+:root{
+  /* 颜色 */
+  --bg:#f8fafc;
+  --surface:#ffffff;
+  --surface-2:#f1f5f9;
+  --surface-3:#e2e8f0;
+  --line:#e2e8f0;
+  --line-strong:#cbd5e1;
+
+  --text:#0f172a;          /* 15.9:1 */
+  --text-2:#475569;        /* 7.4:1  */
+  --text-3:#64748b;        /* 4.8:1  */
+
+  --primary:#1e40af;       /* 8.6:1 白字 */
+  --primary-hover:#1d4ed8;
+  --primary-soft:#eff6ff;
+  --primary-line:#bfdbfe;
+
+  --accent-text:#92400e;
+  --accent-soft:#fffbeb;
+  --accent-line:#fde68a;
+
+  --success:#047857;
+  --danger:#b91c1c;
+  --danger-soft:#fef2f2;
+  --danger-line:#fecaca;
+
+  --ring:rgba(37,99,235,.35);
+
+  /* 形状 */
+  --r-sm:6px;
+  --r-md:8px;
+  --r-lg:12px;
+  --sh-1:0 1px 2px rgba(15,23,42,.05);
+  --sh-2:0 4px 6px -4px rgba(15,23,42,.08), 0 12px 28px -18px rgba(15,23,42,.35);
+
+  /* 间距（4px 基准） */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px; --s8:32px;
+
+  /* 字体 */
+  --f-sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  --f-mono:ui-monospace,SFMono-Regular,"SF Mono","JetBrains Mono",Consolas,"Liberation Mono",monospace;
+
+  --header-h:56px;
+  --row-h:36px;
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+html,body{margin:0;padding:0}
+[hidden]{display:none !important}
+
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:var(--f-sans);
+  font-size:14px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+::selection{background:var(--primary-line);color:var(--primary)}
+
+/* 统一可见焦点环：任何移除 outline 的地方都必须有替代 */
+:where(button,input,label,canvas,[tabindex]):focus-visible{
+  outline:2px solid #2563eb;
+  outline-offset:2px;
+  border-radius:var(--r-sm);
+}
+
+/* =========================================================
+   顶栏
+   ========================================================= */
+.topbar{
+  position:sticky;top:0;z-index:60;
+  height:var(--header-h);
+  background:rgba(255,255,255,.86);
+  -webkit-backdrop-filter:saturate(180%) blur(10px);
+  backdrop-filter:saturate(180%) blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.topbar-in{
+  max-width:1560px;height:100%;margin:0 auto;padding:0 var(--s5);
+  display:flex;align-items:center;gap:var(--s4);
+}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand-mark{
+  width:30px;height:30px;flex:none;border-radius:var(--r-md);
+  background:var(--primary);color:#fff;
+  display:grid;place-items:center;
+  box-shadow:0 2px 6px -2px rgba(30,64,175,.5);
+}
+.brand-mark svg{width:17px;height:17px}
+.brand-txt{min-width:0}
+.brand-txt h1{
+  margin:0;font-size:14px;font-weight:650;letter-spacing:.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.brand-txt p{margin:0;font-size:11.5px;color:var(--text-3);line-height:1.3}
+
+.topbar-meta{margin-left:auto;display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;
+  height:22px;padding:0 9px;border-radius:99px;
+  background:var(--surface-2);border:1px solid var(--line);
+  font-size:11px;font-weight:550;color:var(--text-2);
+  white-space:nowrap;
+}
+.dot{width:5px;height:5px;border-radius:50%;background:var(--line-strong);flex:none}
+.dot-ok{background:#10b981}
+.dot-bad{background:#ef4444}
+
+/* =========================================================
+   布局
+   ========================================================= */
+.app{max-width:1560px;margin:0 auto;padding:0 var(--s5) var(--s8)}
+
+.workspace{
+  display:grid;
+  grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.82fr);
+  gap:var(--s4);
+  margin-top:var(--s5);
+  align-items:start;
+}
+@media (max-width:1240px){
+  .workspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .workspace > .panel:nth-child(3){grid-column:1 / -1}
+}
+@media (max-width:880px){
+  .workspace{grid-template-columns:minmax(0,1fr)}
+  .workspace > .panel:nth-child(3){grid-column:auto}
+  .topbar-meta .pill:nth-child(n+2){display:none}
+  .app{padding:0 var(--s4) var(--s6)}
+  .topbar-in{padding:0 var(--s4)}
+}
+
+/* =========================================================
+   面板
+   ========================================================= */
+.panel{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--r-lg);
+  box-shadow:var(--sh-1);
+  overflow:hidden;
+  display:flex;flex-direction:column;
+  min-width:0;
+}
+.panel-head{
+  display:flex;align-items:center;gap:var(--s2);
+  height:44px;padding:0 var(--s4);
+  border-bottom:1px solid var(--line);
+  flex:none;
+}
+.step{
+  width:20px;height:20px;flex:none;border-radius:50%;
+  background:var(--primary-soft);color:var(--primary);
+  border:1px solid var(--primary-line);
+  font-family:var(--f-mono);font-size:11px;font-weight:700;
+  display:grid;place-items:center;
+}
+.step.is-flat{background:var(--surface-2);border-color:var(--line);color:var(--text-2)}
+.panel-head h2{margin:0;font-size:13px;font-weight:650;letter-spacing:.01em}
+.panel-sub{margin-left:auto;font-size:11px;color:var(--text-3);white-space:nowrap}
+.panel-body{padding:var(--s4);display:flex;flex-direction:column;gap:var(--s3);min-width:0}
+
+.label{
+  display:flex;align-items:center;gap:var(--s2);
+  font-size:11.5px;font-weight:650;color:var(--text-2);
+  letter-spacing:.02em;
+}
+.badge{
+  font-family:var(--f-mono);font-size:10.5px;font-weight:600;
+  color:var(--text-3);background:var(--surface-2);
+  border:1px solid var(--line);border-radius:99px;
+  min-width:18px;padding:0 6px;text-align:center;line-height:16px;
+}
+.badge.on{color:var(--primary);background:var(--primary-soft);border-color:var(--primary-line)}
+
+.rule{height:1px;background:var(--line);margin:2px 0}
+
+/* =========================================================
+   按钮
+   ========================================================= */
+.btn{
+  appearance:none;font:inherit;font-size:13px;font-weight:600;
+  height:36px;padding:0 var(--s3);border-radius:var(--r-md);
+  border:1px solid transparent;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  white-space:nowrap;user-select:none;
+  transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,opacity .16s ease;
+}
+.btn svg{width:15px;height:15px;flex:none}
+.btn-primary{background:var(--primary);color:#fff;box-shadow:0 1px 2px rgba(30,64,175,.22)}
+.btn-primary:hover:not(:disabled){background:var(--primary-hover)}
+.btn-ghost{background:var(--surface);color:var(--text);border-color:var(--line-strong)}
+.btn-ghost:hover:not(:disabled){background:var(--surface-2)}
+.btn:disabled{opacity:.4;cursor:not-allowed;box-shadow:none}
+.btn:active:not(:disabled){transform:translateY(.5px)}
+.btn-block{width:100%}
+
+.btn-sm{height:30px;padding:0 10px;font-size:12px;border-radius:var(--r-sm)}
+.btn-sm svg{width:13px;height:13px}
+
+.row-2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.stack{display:flex;flex-direction:column;gap:var(--s2)}
+
+/* 图标按钮 */
+.icon-btn{
+  width:26px;height:26px;flex:none;display:grid;place-items:center;
+  border:none;background:transparent;border-radius:var(--r-sm);
+  color:var(--text-3);cursor:pointer;
+  transition:background .16s ease,color .16s ease;
+}
+.icon-btn:hover{background:var(--danger-soft);color:var(--danger)}
+.icon-btn svg{width:13px;height:13px}
+
+/* =========================================================
+   输入
+   ========================================================= */
+.input{
+  font:inherit;font-size:13px;height:34px;width:100%;
+  padding:0 10px;color:var(--text);
+  background:var(--surface);
+  border:1px solid var(--line-strong);border-radius:var(--r-md);
+  transition:border-color .16s ease,box-shadow .16s ease;
+}
+.input::placeholder{color:var(--text-3)}
+.input:hover:not(:focus){border-color:#b6c2d2}
+.input:focus{
+  outline:none;border-color:var(--primary);
+  box-shadow:0 0 0 3px var(--ring);
+}
+
+/* =========================================================
+   文件选择
+   ========================================================= */
+.file-pick{
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  height:38px;padding:0 var(--s3);cursor:pointer;
+  border:1px solid var(--line-strong);border-radius:var(--r-md);
+  background:var(--surface);color:var(--text);
+  font-size:13px;font-weight:600;
+  transition:background .16s ease,border-color .16s ease,color .16s ease;
+  overflow:hidden;
+}
+.file-pick:hover{background:var(--primary-soft);border-color:var(--primary);color:var(--primary)}
+.file-pick svg{width:15px;height:15px;flex:none}
+.file-pick span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* =========================================================
+   画布区
+   ========================================================= */
+.stage{
+  position:relative;
+  border:1px solid var(--line);
+  border-radius:var(--r-md);
+  background:var(--surface-2);
+  padding:8px;
+  min-height:172px;
+  display:flex;align-items:flex-start;justify-content:center;
+}
+.stage-holder{position:relative;width:100%;line-height:0}
+#pdfCanvas{
+  display:block;width:100%;height:auto;border-radius:var(--r-sm);
+  background:#fff;box-shadow:var(--sh-2);
+}
+#overlayCanvas{
+  position:absolute;inset:0;width:100%;height:100%;
+  border-radius:var(--r-sm);cursor:crosshair;touch-action:none;
+}
+.stage-empty{
+  width:100%;padding:34px var(--s3);
+  display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;
+}
+.stage-empty svg{width:26px;height:26px;color:#94a3b8;margin-bottom:2px}
+.stage-empty strong{font-size:13px;font-weight:600;color:var(--text-2)}
+.stage-empty p{margin:0;font-size:12px;color:var(--text-3);max-width:270px;line-height:1.5}
+
+/* =========================================================
+   字段列表
+   ========================================================= */
+.list{display:flex;flex-direction:column;gap:6px;max-height:252px;overflow:auto;overscroll-behavior:contain}
+
+.f-item{
+  display:grid;grid-template-columns:20px minmax(0,1fr) 26px;
+  align-items:center;gap:var(--s2);
+  height:var(--row-h);padding-right:4px;
+  border:1px solid var(--line);border-radius:var(--r-md);
+  background:var(--surface);
+  transition:border-color .16s ease,box-shadow .16s ease;
+}
+.f-item:hover{border-color:var(--line-strong)}
+.f-item:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--ring)}
+.f-idx{
+  font-family:var(--f-mono);font-size:10.5px;font-weight:600;
+  color:var(--primary);text-align:center;
+}
+.f-input{
+  font:inherit;font-size:13px;height:100%;width:100%;
+  border:none;background:transparent;color:var(--text);
+  padding:0 2px;min-width:0;
+}
+.f-input:focus{outline:none}
+.f-input.dup{color:var(--danger);background:var(--danger-soft);border-radius:var(--r-sm)}
+
+/* =========================================================
+   模板列表
+   ========================================================= */
+.t-item{
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+  gap:6px;align-items:center;
+  padding:6px 8px;
+  border:1px solid var(--line);border-radius:var(--r-md);
+  background:var(--surface);
+  transition:border-color .16s ease;
+}
+.t-item:hover{border-color:var(--line-strong)}
+.t-name{
+  font:inherit;font-size:13px;font-weight:600;color:var(--text);
+  border:1px solid transparent;background:transparent;border-radius:var(--r-sm);
+  padding:3px 5px;width:100%;min-width:0;
+}
+.t-name:focus{outline:none;border-color:var(--primary);background:var(--surface)}
+.t-meta{
+  grid-column:1 / -1;
+  font-family:var(--f-mono);font-size:10.5px;color:var(--text-3);
+  padding-left:5px;margin-top:-2px;
+}
+.t-btn{
+  font:inherit;font-size:11.5px;font-weight:600;
+  height:26px;padding:0 9px;border-radius:var(--r-sm);cursor:pointer;
+  border:1px solid var(--line-strong);background:var(--surface);color:var(--text-2);
+  transition:background .16s ease,border-color .16s ease,color .16s ease;
+}
+.t-btn:hover{background:var(--primary-soft);border-color:var(--primary-line);color:var(--primary)}
+.t-btn.is-danger:hover{background:var(--danger-soft);border-color:var(--danger-line);color:var(--danger)}
+
+/* =========================================================
+   空状态
+   ========================================================= */
+.empty{
+  margin:0;padding:18px var(--s3);
+  border:1px dashed var(--line-strong);border-radius:var(--r-md);
+  background:var(--surface-2);
+  text-align:center;font-size:12px;color:var(--text-3);
+}
+
+/* =========================================================
+   拖拽区
+   ========================================================= */
+.drop{
+  border:1.5px dashed var(--line-strong);
+  border-radius:var(--r-md);
+  background:var(--surface);
+  padding:22px var(--s3);
+  text-align:center;cursor:pointer;
+  transition:border-color .16s ease,background .16s ease,box-shadow .16s ease;
+}
+.drop:hover{border-color:var(--primary);background:var(--primary-soft)}
+.drop.over{border-color:var(--primary);background:var(--primary-soft);box-shadow:0 0 0 3px var(--ring)}
+.drop-ico{
+  width:34px;height:34px;margin:0 auto var(--s2);
+  display:grid;place-items:center;border-radius:50%;
+  background:var(--primary-soft);color:var(--primary);
+}
+.drop-ico svg{width:16px;height:16px}
+.drop p{margin:0}
+.drop-title{font-size:13px;font-weight:600;color:var(--text)}
+.drop-title b{color:var(--primary);font-weight:650}
+.drop-desc{font-size:11.5px;color:var(--text-3);margin-top:2px}
+
+/* =========================================================
+   文件列表
+   ========================================================= */
+.file-row{
+  display:flex;align-items:center;gap:8px;
+  height:32px;padding:0 9px;
+  border:1px solid var(--line);border-radius:var(--r-sm);
+  background:var(--surface);font-size:12px;
+  transition:background .16s ease;
+}
+.file-row:hover{background:var(--surface-2)}
+.file-row .dot{width:6px;height:6px;border-radius:50%;background:var(--line-strong);flex:none}
+.file-row.done .dot{background:#10b981}
+.file-row.err .dot{background:#ef4444}
+.fname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-2)}
+.fsize{font-family:var(--f-mono);font-size:10.5px;color:var(--text-3);white-space:nowrap}
+
+/* =========================================================
+   进度
+   ========================================================= */
+.prog{display:flex;flex-direction:column;gap:6px}
+.prog-track{height:6px;border-radius:99px;background:var(--surface-3);overflow:hidden}
+.prog-fill{
+  height:100%;width:0;border-radius:99px;
+  background:linear-gradient(90deg,#1e40af,#2563eb);
+  transition:width .2s ease;
+}
+.prog-text{
+  font-family:var(--f-mono);font-size:11px;color:var(--text-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+
+/* =========================================================
+   统计卡
+   ========================================================= */
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.stat{
+  border:1px solid var(--line);border-radius:var(--r-md);
+  background:var(--surface-2);padding:10px 12px;
+}
+.stat-num{
+  font-family:var(--f-mono);font-size:22px;font-weight:600;
+  color:var(--text);line-height:1.15;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;
+}
+.stat-lbl{font-size:11px;color:var(--text-3);margin-top:1px}
+
+/* =========================================================
+   提示块
+   ========================================================= */
+.callout{
+  border:1px solid var(--accent-line);background:var(--accent-soft);
+  border-radius:var(--r-md);padding:10px 12px;
+}
+.callout-head{
+  display:flex;align-items:center;gap:6px;
+  font-size:11.5px;font-weight:650;color:var(--accent-text);margin-bottom:5px;
+}
+.callout-head svg{width:13px;height:13px;flex:none}
+.callout ul{
+  margin:0;padding-left:15px;
+  display:flex;flex-direction:column;gap:3px;
+  font-size:11.5px;line-height:1.5;color:#78350f;
+}
+.callout li::marker{color:#d97706}
+.callout strong{font-weight:650}
+
+/* =========================================================
+   结果区
+   ========================================================= */
+.results{margin-top:var(--s4)}
+.results-head{
+  display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;
+  height:44px;padding:0 var(--s4);
+  border-bottom:1px solid var(--line);
+}
+.results-head h2{margin:0;font-size:13px;font-weight:650}
+.results-meta{margin-left:auto;font-size:11.5px;color:var(--text-3)}
+
+.table-wrap{max-height:440px;overflow:auto;overscroll-behavior:contain}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
+thead th{
+  position:sticky;top:0;z-index:2;
+  height:34px;padding:0 var(--s3);
+  background:var(--surface-2);color:var(--text-2);
+  font-size:11px;font-weight:650;letter-spacing:.02em;
+  text-align:left;white-space:nowrap;
+  border-bottom:1px solid var(--line);
+}
+thead th:first-child{
+  position:sticky;left:0;z-index:3;
+  background:var(--surface-2);
+}
+tbody td{
+  height:var(--row-h);padding:0 var(--s3);
+  border-bottom:1px solid var(--line);
+  color:var(--text-2);
+  white-space:nowrap;max-width:260px;
+  overflow:hidden;text-overflow:ellipsis;
+}
+tbody td:first-child{
+  position:sticky;left:0;z-index:1;
+  background:var(--surface);color:var(--text);font-weight:550;
+}
+tbody tr:hover td{background:#f8fafc}
+tbody tr:hover td:first-child{background:#f8fafc}
+td.cell-err{color:var(--danger);background:var(--danger-soft)}
+tbody tr:hover td.cell-err{background:#fee2e2}
+.table-empty{padding:36px var(--s3);text-align:center;font-size:12.5px;color:var(--text-3)}
+
+/* =========================================================
+   Toast
+   ========================================================= */
+#toasts{
+  position:fixed;right:var(--s5);bottom:var(--s5);z-index:9999;
+  display:flex;flex-direction:column;gap:var(--s2);align-items:flex-end;
+  pointer-events:none;
+}
+.toast{
+  max-width:340px;padding:10px 14px;
+  border-radius:var(--r-md);
+  background:#0f172a;color:#f8fafc;
+  font-size:12.5px;font-weight:550;line-height:1.45;
+  border-left:3px solid #60a5fa;
+  box-shadow:0 12px 32px -14px rgba(15,23,42,.6);
+  animation:toast-in .18s ease-out;
+}
+.toast.ok{border-left-color:#34d399}
+.toast.err{border-left-color:#f87171}
+.toast.warn{border-left-color:#fbbf24}
+@keyframes toast-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* =========================================================
+   致命错误条
+   ========================================================= */
+.fatal{
+  margin:var(--s4) 0 0;padding:10px var(--s4);
+  background:var(--danger-soft);
+  border:1px solid var(--danger-line);
+  border-left:3px solid var(--danger);
+  border-radius:var(--r-md);
+  color:#7f1d1d;font-size:12.5px;font-weight:550;
+}
+
+/* =========================================================
+   无障碍
+   ========================================================= */
+.sr-only{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+
+
+/* =========================================================
+   全屏框选模式
+   ========================================================= */
+body.field-editor-open{overflow:hidden}
+body.field-editor-open .workspace > .panel:first-child{
+  position:fixed;inset:0;z-index:1000;width:100vw;height:100vh;
+  border:0;border-radius:0;background:var(--surface);
+}
+body.field-editor-open .workspace > .panel:first-child .panel-head{
+  height:52px;padding:0 20px;
+}
+body.field-editor-open .workspace > .panel:first-child .panel-body{
+  height:calc(100vh - 52px);padding:12px 20px 20px;
+  display:grid;grid-template-columns:minmax(0,1fr) 320px;
+  grid-template-rows:auto minmax(0,1fr);gap:12px 16px;overflow:hidden;
+}
+body.field-editor-open #samplePick{grid-column:1;grid-row:1}
+body.field-editor-open #canvasStage{
+  grid-column:1;grid-row:2;min-height:0;height:100%;overflow:auto;
+  align-items:flex-start;justify-content:center;padding:12px;
+}
+body.field-editor-open #canvasHolder{width:fit-content;min-width:0;flex:none}
+body.field-editor-open #pdfCanvas{width:auto;max-width:none}
+body.field-editor-open #editorTools{
+  grid-column:2;grid-row:1 / span 2;min-height:0;overflow-y:auto;
+  padding:12px;border:1px solid var(--line);border-radius:var(--r-md);
+  background:var(--surface-2);
+}
+.fullscreen-btn{margin-left:8px}
+body.field-editor-open #openFieldEditor{display:none}
+#closeFieldEditor{display:none}
+body.field-editor-open #closeFieldEditor{display:inline-flex}
+@media (max-width:800px){
+  body.field-editor-open .workspace > .panel:first-child .panel-body{
+    grid-template-columns:1fr;grid-template-rows:auto minmax(420px,1fr) auto;overflow-y:auto;
+  }
+  body.field-editor-open #samplePick{grid-column:1;grid-row:1}
+  body.field-editor-open #canvasStage{grid-column:1;grid-row:2;min-height:70vh}
+  body.field-editor-open #editorTools{grid-column:1;grid-row:3;overflow:visible}
+}
+
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{
+    animation-duration:.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- ===================== 顶栏 ===================== -->
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
+          <path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/>
+        </svg>
+      </span>
+      <div class="brand-txt">
+        <h1>PDF 批量字段提取</h1>
+        <p>框选模板 · 批量提取 · 导出 Excel</p>
+      </div>
+    </div>
+
+    <div class="topbar-meta">
+      <span class="pill"><span class="dot dot-ok"></span>纯前端</span>
+      <span class="pill"><span class="dot dot-ok"></span>本地运行</span>
+      <span class="pill" id="envPill"><span class="dot" id="envDot"></span><span id="envStatus">正在初始化</span></span>
+    </div>
+  </div>
+</header>
+
+<div class="app">
+  <div id="fatalBox"></div>
+
+  <div class="workspace">
+
+    <!-- ===================== ① 创作模板 ===================== -->
+    <section class="panel" aria-labelledby="p1">
+      <div class="panel-head">
+        <span class="step">1</span>
+        <h2 id="p1">创作模板</h2>
+        <span class="panel-sub">样本 PDF 第 1 页</span>
+        <button type="button" class="btn btn-ghost btn-sm fullscreen-btn" id="openFieldEditor" disabled>展开框选</button>
+        <button type="button" class="btn btn-ghost btn-sm fullscreen-btn" id="closeFieldEditor">完成框选</button>
+      </div>
+      <div class="panel-body">
+
+        <label class="file-pick" id="samplePick" tabindex="0" role="button" aria-label="选择样本 PDF 文件">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
+          </svg>
+          <span id="sampleBtnText">选择样本 PDF</span>
+          <input type="file" id="sampleInput" accept="application/pdf,.pdf" hidden>
+        </label>
+
+        <div class="stage" id="canvasStage">
+          <div class="stage-empty" id="canvasEmpty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3"/>
+              <path d="M9 12h6M12 9v6"/>
+            </svg>
+            <strong>还没有加载样本 PDF</strong>
+            <p>上传后在页面上按住鼠标拖拽画框，每个框就是一个字段</p>
+          </div>
+          <div class="stage-holder" id="canvasHolder" hidden>
+            <canvas id="pdfCanvas"></canvas>
+            <canvas id="overlayCanvas" tabindex="0" aria-label="在 PDF 页面上拖拽绘制字段框"></canvas>
+          </div>
+        </div>
+
+        <div id="editorTools" class="stack">
+        <div class="row-2">
+          <button type="button" class="btn btn-ghost btn-sm" id="undoField" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>
+            </svg>
+            撤销上一个
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="clearFields" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>
+            </svg>
+            清空所有框
+          </button>
+        </div>
+
+        <div class="rule"></div>
+
+        <div class="label">
+          字段列表
+          <span class="badge" id="fieldCount">0</span>
+        </div>
+        <div class="list" id="fieldList"></div>
+
+        <div class="row-2" style="grid-template-columns:minmax(0,1fr) auto">
+          <input class="input" id="templateName" placeholder="模板名称，如：增值税发票" aria-label="模板名称">
+          <button type="button" class="btn btn-primary" id="saveTemplate" disabled>保存为模板</button>
+        </div>
+
+        <div class="rule"></div>
+
+        <div class="label">
+          已保存模板
+          <span class="badge" id="tplCount">0</span>
+        </div>
+        <div class="list" id="tplList"></div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ===================== ② 导入文件 ===================== -->
+    <section class="panel" aria-labelledby="p2">
+      <div class="panel-head">
+        <span class="step">2</span>
+        <h2 id="p2">导入文件 &amp; 预览</h2>
+        <span class="panel-sub">逐个处理</span>
+      </div>
+      <div class="panel-body">
+
+        <div class="drop" id="dropzone" role="button" tabindex="0" aria-label="选择或拖入待处理的 PDF 文件">
+          <div class="drop-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14"/><path d="M5 12h14"/>
+            </svg>
+          </div>
+          <p class="drop-title"><b>点击选择</b> 或把 PDF 拖到这里</p>
+          <p class="drop-desc">可多选，支持几十个文件</p>
+          <input type="file" id="pdfInput" accept="application/pdf,.pdf" multiple hidden>
+        </div>
+
+        <div class="label">
+          待处理文件
+          <span class="badge" id="fileCount">0</span>
+        </div>
+        <div class="list" id="fileList"></div>
+
+        <div class="stack">
+          <button type="button" class="btn btn-primary btn-block" id="startBtn" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 3l14 9-14 9z"/>
+            </svg>
+            <span id="startBtnLabel">开始批量提取</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-block" id="clearFiles" disabled>清空文件</button>
+        </div>
+
+        <div class="prog" id="progressWrap" hidden>
+          <div class="prog-track" role="progressbar" id="progressBar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="批量提取进度">
+            <div class="prog-fill" id="progressFill"></div>
+          </div>
+          <p class="prog-text" id="progressText" aria-live="polite"></p>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ===================== ③ 导出 ===================== -->
+    <section class="panel" aria-labelledby="p3">
+      <div class="panel-head">
+        <span class="step">3</span>
+        <h2 id="p3">导出</h2>
+      </div>
+      <div class="panel-body">
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-num" id="statFields">0</div>
+            <div class="stat-lbl">字段数</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num" id="statRows">0</div>
+            <div class="stat-lbl">结果行数</div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <button type="button" class="btn btn-primary btn-block" id="exportBtn" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>
+            </svg>
+            <span id="exportBtnLabel">导出 Excel</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-block" id="clearRows" disabled>清空结果</button>
+        </div>
+
+        <div class="callout">
+          <div class="callout-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5v.01"/>
+            </svg>
+            使用前须知
+          </div>
+          <ul>
+            <li>仅支持<strong>文本型 PDF</strong>，扫描件无文字层提取不到内容</li>
+            <li>所有 PDF 需<strong>同模板、同页面尺寸</strong></li>
+            <li>只处理每个文件的<strong>第 1 页</strong></li>
+            <li>字段名不可重复</li>
+            <li>文件只在本机内存解析，<strong>不上传</strong></li>
+          </ul>
+        </div>
+
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ===================== 结果预览 ===================== -->
+  <section class="panel results" aria-labelledby="p4">
+    <div class="results-head">
+      <span class="step is-flat" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 3h18v18H3z"/><path d="M3 9h18"/><path d="M9 21V9"/>
+        </svg>
+      </span>
+      <h2 id="p4">结果预览</h2>
+      <div class="results-meta" id="resultMeta" aria-live="polite">还没有提取结果</div>
+    </div>
+    <div class="table-wrap" id="resultTable">
+      <div class="table-empty">完成批量提取后，结果会显示在这里</div>
+    </div>
+  </section>
+
+</div>
+
+<div id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+<!-- ============ 依赖加载：多 CDN 自动降级（国内网络友好） ============ -->
+<script>
+window.__LIB__ = (function () {
+  function loadScript(url) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = url;
+      s.onload = function () { resolve(url); };
+      s.onerror = function () { reject(new Error('fail: ' + url)); };
+      document.head.appendChild(s);
+    });
+  }
+  // 依次尝试，直到检测到全局变量就绪
+  function loadFirst(urls, isReady) {
+    var i = 0;
+    return new Promise(function (resolve, reject) {
+      (function next() {
+        if (i >= urls.length) { reject(new Error('所有 CDN 均不可用')); return; }
+        var url = urls[i++];
+        loadScript(url).then(function () {
+          if (isReady()) resolve(url); else next();
+        }).catch(next);
+      })();
+    });
+  }
+
+  var PDF_VER = '3.11.174';
+  var XLSX_VER = '0.18.5';
+
+  var pdfUrls = [
+    'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDF_VER + '/build/pdf.min.js',
+    'https://fastly.jsdelivr.net/npm/pdfjs-dist@' + PDF_VER + '/build/pdf.min.js',
+    'https://unpkg.com/pdfjs-dist@' + PDF_VER + '/build/pdf.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDF_VER + '/pdf.min.js'
+  ];
+  var xlsxUrls = [
+    'https://cdn.jsdelivr.net/npm/xlsx@' + XLSX_VER + '/dist/xlsx.full.min.js',
+    'https://fastly.jsdelivr.net/npm/xlsx@' + XLSX_VER + '/dist/xlsx.full.min.js',
+    'https://unpkg.com/xlsx@' + XLSX_VER + '/dist/xlsx.full.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/xlsx/' + XLSX_VER + '/xlsx.full.min.js'
+  ];
+
+  var info = { pdfUrl: null, xlsxUrl: null, workerUrl: null, cmapUrl: null };
+
+  var ready = Promise.all([
+    loadFirst(pdfUrls, function () { return !!window.pdfjsLib; })
+      .then(function (url) {
+        info.pdfUrl = url;
+        info.workerUrl = url.replace('pdf.min.js', 'pdf.worker.min.js');
+        info.cmapUrl = /(jsdelivr|unpkg)/.test(url)
+          ? url.replace(/build\/pdf\.min\.js$/, '').replace(/pdf\.min\.js$/, '') + 'cmaps/'
+          : 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDF_VER + '/cmaps/';
+        return url;
+      })
+      .catch(function () { return null; }),
+    loadFirst(xlsxUrls, function () { return typeof window.XLSX !== 'undefined'; })
+      .then(function (url) { info.xlsxUrl = url; return url; })
+      .catch(function () { return null; })
+  ]).then(function () { return info; });
+
+  return { ready: ready };
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+
+  /* =========================================================
+   * 0. 常量与基础工具
+   * ========================================================= */
+  const PDFJS_VER = '3.11.174';
+  const CDN_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VER + '/';
+  let CMAP_URL = CDN_BASE + 'cmaps/';                 // 中文等 CJK 字体映射，缺失会导致文字抽不出来
+  let STD_FONT_URL = CDN_BASE + 'standard_fonts/';
+  const LS_KEY = 'pdf_field_extractor_templates_v1';
+
+  const $ = (id) => document.getElementById(id);
+  const dpr = () => window.devicePixelRatio || 1;
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+  function fmtSize(bytes) {
+    if (!bytes && bytes !== 0) return '-';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
+  function stamp() {
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  let toastTimer = [];
+  function toast(msg, type) {
+    const box = $('toasts');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (type || '');
+    el.textContent = msg;
+    box.appendChild(el);
+    const t = setTimeout(() => { el.remove(); }, 3200);
+    toastTimer.push(t);
+    while (box.children.length > 4) box.firstChild.remove();
+  }
+
+  /* =========================================================
+   * 1. 全局状态
+   * ========================================================= */
+  const state = {
+    doc: null,            // 样本 PDF document
+    page: null,           // 样本 PDF 第 1 页
+    viewport: null,       // 当前渲染用的 viewport（含 scale）
+    renderTask: null,
+    fields: [],           // [{id, name, x1, y1, x2, y2}]  PDF 坐标（左下原点）
+    templates: [],        // [{id, name, fields, pageWidth, pageHeight, updatedAt}]
+    files: [],            // File[]
+    rows: [],             // 结果行
+    headers: [],          // 结果列顺序
+    fileStatus: [],       // 'pending' | 'done' | 'err'
+    busy: false
+  };
+
+  const drag = { active: false, x0: 0, y0: 0, x1: 0, y1: 0 };
+
+  /* =========================================================
+   * 2. 依赖就绪检测（多 CDN 降级完成后配置 worker）
+   * ========================================================= */
+  (function initLibs() {
+    $('sampleBtnText').textContent = '正在加载 PDF.js…';
+
+    const p = (window.__LIB__ && window.__LIB__.ready)
+      ? window.__LIB__.ready
+      : Promise.resolve({});
+
+    p.then((info) => {
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = (info && info.workerUrl)
+          ? info.workerUrl
+          : CDN_BASE + 'build/pdf.worker.min.js';
+        if (info && info.cmapUrl) {
+          CMAP_URL = info.cmapUrl;
+          STD_FONT_URL = info.cmapUrl.replace(/cmaps\/$/, 'standard_fonts/');
+        }
+        if ($('sampleBtnText').textContent === '正在加载 PDF.js…') {
+          $('sampleBtnText').textContent = '选择样本 PDF';
+        }
+        $('envStatus').textContent = '引擎就绪';
+        $('envDot').classList.add('dot-ok');
+      } else {
+        $('sampleBtnText').textContent = 'PDF.js 加载失败';
+        $('envStatus').textContent = '引擎离线';
+        $('envDot').classList.add('dot-bad');
+        $('fatalBox').innerHTML =
+          '<p class="fatal">PDF.js 加载失败：所有 CDN 均不可达。请检查网络后刷新页面，' +
+          '或把 pdf.min.js / pdf.worker.min.js 下载到本地并改为本地引用。</p>';
+      }
+
+      if (typeof XLSX === 'undefined') {
+        $('exportBtn').disabled = true;
+        $('exportBtnLabel').textContent = 'Excel 组件加载失败';
+        $('fatalBox').innerHTML +=
+          '<p class="fatal">Excel 导出组件（SheetJS）加载失败，提取功能仍可用，但无法导出。</p>';
+      }
+    }).catch(() => {
+      $('fatalBox').innerHTML = '<p class="fatal">依赖加载异常，请刷新页面重试。</p>';
+    });
+  })();
+
+  /* =========================================================
+   * 3. 坐标转换（画框与提取共用同一套 PDF 坐标）
+   * ========================================================= */
+
+  /** 鼠标事件 → canvas 内的 CSS 像素坐标 */
+  function cssPoint(e) {
+    const rect = $('pdfCanvas').getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  /** canvas CSS 像素 → PDF 用户坐标（左下原点）。用比例映射，所以窗口缩放/响应式不影响结果 */
+  function cssToPdf(cssX, cssY) {
+    const rect = $('pdfCanvas').getBoundingClientRect();
+    const vp = state.viewport;
+    const vx = cssX * (vp.width / rect.width);
+    const vy = cssY * (vp.height / rect.height);
+    return vp.convertToPdfPoint(vx, vy);
+  }
+
+  /** PDF 坐标 → canvas CSS 像素（用于重绘框） */
+  function pdfRectToCss(f) {
+    const vp = state.viewport;
+    const rect = $('pdfCanvas').getBoundingClientRect();
+    const sx = rect.width / vp.width;
+    const sy = rect.height / vp.height;
+    const tl = vp.convertToViewportPoint(f.x1, f.y2); // 左上（PDF 的 y2 是上边）
+    const br = vp.convertToViewportPoint(f.x2, f.y1); // 右下
+    return {
+      x: tl[0] * sx,
+      y: tl[1] * sy,
+      w: (br[0] - tl[0]) * sx,
+      h: (br[1] - tl[1]) * sy
+    };
+  }
+
+  /* =========================================================
+   * 全屏字段框选
+   * ========================================================= */
+  function openFieldEditor() {
+    if (!state.page) return;
+    document.body.classList.add('field-editor-open');
+    requestAnimationFrame(() => requestAnimationFrame(() => renderPage()));
+  }
+  function closeFieldEditor() {
+    document.body.classList.remove('field-editor-open');
+    requestAnimationFrame(() => requestAnimationFrame(() => renderPage()));
+  }
+  $('openFieldEditor').addEventListener('click', openFieldEditor);
+  $('closeFieldEditor').addEventListener('click', closeFieldEditor);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('field-editor-open')) closeFieldEditor();
+  });
+
+  /* =========================================================
+   * 4. 样本 PDF 渲染
+   * ========================================================= */
+  async function loadSampleFile(file) {
+    if (!window.pdfjsLib) { toast('PDF.js 未加载，无法读取 PDF', 'err'); return; }
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      const doc = await pdfjsLib.getDocument({
+        data: data,
+        cMapUrl: CMAP_URL,
+        cMapPacked: true,
+        standardFontDataUrl: STD_FONT_URL
+      }).promise;
+
+      if (state.doc) { try { state.doc.destroy(); } catch (e) {} }
+      state.doc = doc;
+      state.page = await doc.getPage(1);
+
+      $('canvasEmpty').hidden = true;
+      $('canvasHolder').hidden = false;
+      $('sampleBtnText').textContent = '更换样本 PDF（' + file.name + '）';
+
+      $('openFieldEditor').disabled = false;
+      await renderPage();
+      openFieldEditor();
+      toast('样本 PDF 已加载，请在大画面中拖拽框选字段', 'ok');
+    } catch (err) {
+      console.error(err);
+      toast('样本 PDF 加载失败：' + (err && err.message ? err.message : err), 'err');
+    }
+  }
+
+  async function renderPage() {
+    if (!state.page) return;
+    const stage = $('canvasStage');
+    const base = state.page.getViewport({ scale: 1 });
+    const isEditorOpen = document.body.classList.contains('field-editor-open');
+    let scale;
+    if (isEditorOpen) {
+      const availWidth = Math.max(320, stage.clientWidth - 32);
+      const availHeight = Math.max(420, stage.clientHeight - 32);
+      scale = Math.min(2.2, availWidth / base.width, availHeight / base.height);
+      scale = Math.max(0.65, scale);
+    } else {
+      const availWidth = Math.max(240, stage.clientWidth - 18);
+      scale = Math.min(2.2, availWidth / base.width);
+    }
+    const vp = state.page.getViewport({ scale: scale });
+    state.viewport = vp;
+
+    const canvas = $('pdfCanvas');
+    const ratio = dpr();
+    canvas.width = Math.floor(vp.width * ratio);
+    canvas.height = Math.floor(vp.height * ratio);
+    canvas.style.width = vp.width + 'px';
+    canvas.style.height = vp.height + 'px';
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (state.renderTask) { try { state.renderTask.cancel(); } catch (e) {} }
+
+    state.renderTask = state.page.render({
+      canvasContext: ctx,
+      viewport: vp,
+      transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null
+    });
+    try { await state.renderTask.promise; } catch (e) { /* 取消渲染忽略 */ }
+
+    resizeOverlay();
+  }
+
+  function resizeOverlay() {
+    const canvas = $('pdfCanvas');
+    const overlay = $('overlayCanvas');
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const ratio = dpr();
+    const needW = Math.max(1, Math.floor(rect.width * ratio));
+    const needH = Math.max(1, Math.floor(rect.height * ratio));
+    // 幂等：尺寸没变就不重设，避免触发 ResizeObserver 循环
+    if (overlay.width !== needW || overlay.height !== needH) {
+      overlay.width = needW;
+      overlay.height = needH;
+    }
+    drawOverlay();
+  }
+
+  /* =========================================================
+   * 5. 覆盖层绘制
+   * ========================================================= */
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function drawOverlay() {
+    const overlay = $('overlayCanvas');
+    const ctx = overlay.getContext('2d');
+    const ratio = dpr();
+    const cssW = overlay.width / ratio;
+    const cssH = overlay.height / ratio;
+
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    if (!state.viewport || !state.page) return;
+
+    // 已有字段框
+    state.fields.forEach((f, i) => {
+      const r = pdfRectToCss(f);
+      if (r.w <= 0 || r.h <= 0) return;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(47,107,255,.13)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = '#2f6bff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(r.x + .75, r.y + .75, Math.max(0, r.w - 1.5), Math.max(0, r.h - 1.5));
+
+      // 标签胶囊
+      const label = (i + 1) + '. ' + (f.name || '未命名字段');
+      ctx.font = '600 11px -apple-system, "Microsoft YaHei", sans-serif';
+      const tw = ctx.measureText(label).width;
+      const chipH = 15;
+      const chipW = tw + 10;
+      let chipY = r.y - chipH - 3;
+      if (chipY < 0) chipY = r.y + 2;
+
+      ctx.fillStyle = 'rgba(47,107,255,.95)';
+      roundRect(ctx, r.x, chipY, chipW, chipH, 4);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, r.x + 5, chipY + chipH / 2 + .5);
+      ctx.restore();
+    });
+
+    // 拖拽中的橡皮筋
+    if (drag.active) {
+      const x = Math.min(drag.x0, drag.x1);
+      const y = Math.min(drag.y0, drag.y1);
+      const w = Math.abs(drag.x1 - drag.x0);
+      const h = Math.abs(drag.y1 - drag.y0);
+      ctx.save();
+      ctx.fillStyle = 'rgba(47,107,255,.10)';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = '#2f6bff';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(x, y, w, h);
+      ctx.restore();
+    }
+  }
+
+  /* =========================================================
+   * 6. 画框交互
+   * ========================================================= */
+  const overlayEl = $('overlayCanvas');
+
+  overlayEl.addEventListener('pointerdown', (e) => {
+    if (!state.page || !state.viewport || state.busy) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    overlayEl.setPointerCapture(e.pointerId);
+    const p = cssPoint(e);
+    drag.active = true;
+    drag.x0 = p.x; drag.y0 = p.y; drag.x1 = p.x; drag.y1 = p.y;
+    drawOverlay();
+  });
+
+  overlayEl.addEventListener('pointermove', (e) => {
+    if (!drag.active) return;
+    const p = cssPoint(e);
+    drag.x1 = p.x; drag.y1 = p.y;
+    drawOverlay();
+  });
+
+  overlayEl.addEventListener('pointerup', (e) => {
+    if (!drag.active) return;
+    drag.active = false;
+    const p = cssPoint(e);
+    drag.x1 = p.x; drag.y1 = p.y;
+
+    const x = Math.min(drag.x0, drag.x1);
+    const y = Math.min(drag.y0, drag.y1);
+    const w = Math.abs(drag.x1 - drag.x0);
+    const h = Math.abs(drag.y1 - drag.y0);
+
+    if (w < 8 || h < 8) { drawOverlay(); return; }   // 误点忽略
+
+    const pa = cssToPdf(x, y);
+    const pb = cssToPdf(x + w, y + h);
+    addField(pa, pb);
+  });
+
+  overlayEl.addEventListener('pointercancel', () => {
+    drag.active = false;
+    drawOverlay();
+  });
+
+  function addField(pa, pb) {
+    const base = state.page.getViewport({ scale: 1 });
+    const x1 = Math.max(0, Math.min(pa[0], pb[0]));
+    const x2 = Math.min(base.width, Math.max(pa[0], pb[0]));
+    const y1 = Math.max(0, Math.min(pa[1], pb[1]));
+    const y2 = Math.min(base.height, Math.max(pa[1], pb[1]));
+    if (x2 - x1 < 1 || y2 - y1 < 1) return;
+
+    state.fields.push({
+      id: uid(),
+      name: nextFieldName(),
+      x1: x1, y1: y1, x2: x2, y2: y2
+    });
+    renderFields();
+    drawOverlay();
+    updateStats();
+  }
+
+  function nextFieldName() {
+    const used = new Set(state.fields.map((f) => f.name.trim()));
+    let n = 1;
+    while (used.has('字段' + n)) n++;
+    return '字段' + n;
+  }
+
+  /* =========================================================
+   * 7. 字段列表
+   * ========================================================= */
+  function renderFields() {
+    const box = $('fieldList');
+    if (!state.fields.length) {
+      box.innerHTML = '<p class="empty">还没有字段，在左侧 PDF 上拖拽画框即可创建</p>';
+      refreshDupMarks();
+      return;
+    }
+    box.innerHTML = state.fields.map((f, i) => `
+      <div class="f-item">
+        <span class="f-idx">${i + 1}</span>
+        <input class="f-input" type="text" data-id="${f.id}" value="${esc(f.name)}"
+               placeholder="字段名" aria-label="第 ${i + 1} 个字段的名称" spellcheck="false">
+        <button type="button" class="icon-btn" data-del="${f.id}"
+                aria-label="删除字段 ${esc(f.name)}" title="删除该字段">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    `).join('');
+    refreshDupMarks();
+  }
+
+  $('fieldList').addEventListener('input', (e) => {
+    const input = e.target.closest('input[data-id]');
+    if (!input) return;
+    const f = state.fields.find((x) => x.id === input.dataset.id);
+    if (!f) return;
+    f.name = input.value;
+    drawOverlay();
+    refreshDupMarks();
+    updateStats();
+  });
+
+  $('fieldList').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-del]');
+    if (!btn || state.busy) return;
+    state.fields = state.fields.filter((x) => x.id !== btn.dataset.del);
+    renderFields();
+    drawOverlay();
+    updateStats();
+  });
+
+  function refreshDupMarks() {
+    const counts = Object.create(null);
+    state.fields.forEach((f) => {
+      const n = f.name.trim();
+      if (n) counts[n] = (counts[n] || 0) + 1;
+    });
+    document.querySelectorAll('#fieldList input[data-id]').forEach((inp) => {
+      const n = inp.value.trim();
+      inp.classList.toggle('dup', !!n && counts[n] > 1);
+    });
+  }
+
+  $('undoField').addEventListener('click', () => {
+    if (state.busy || !state.fields.length) return;
+    state.fields.pop();
+    renderFields();
+    drawOverlay();
+    updateStats();
+  });
+
+  $('clearFields').addEventListener('click', () => {
+    if (state.busy || !state.fields.length) return;
+    if (!confirm('确定清空所有字段框？')) return;
+    state.fields = [];
+    renderFields();
+    drawOverlay();
+    updateStats();
+  });
+
+  /* =========================================================
+   * 8. 模板：localStorage 存取
+   * ========================================================= */
+  function loadTemplates() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      state.templates = Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      state.templates = [];
+    }
+  }
+  function persistTemplates() {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify(state.templates));
+    } catch (e) {
+      toast('模板保存失败：本地存储不可用或已满', 'err');
+    }
+  }
+
+  $('saveTemplate').addEventListener('click', () => {
+    const name = $('templateName').value.trim();
+    if (!name) { toast('请输入模板名称', 'warn'); return; }
+    if (!state.fields.length) { toast('请先在 PDF 上画至少一个字段', 'warn'); return; }
+
+    const names = state.fields.map((f) => f.name.trim());
+    if (names.some((n) => !n)) { toast('字段名不能为空', 'warn'); return; }
+    if (new Set(names).size !== names.length) { toast('字段名不能重复，请先修改', 'err'); return; }
+
+    const base = state.page ? state.page.getViewport({ scale: 1 }) : null;
+    const payload = {
+      name: name,
+      fields: state.fields.map((f) => ({ name: f.name.trim(), x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2 })),
+      pageWidth: base ? base.width : null,
+      pageHeight: base ? base.height : null,
+      updatedAt: Date.now()
+    };
+
+    const idx = state.templates.findIndex((t) => t.name === name);
+    if (idx >= 0) {
+      if (!confirm('模板「' + name + '」已存在，是否覆盖？')) return;
+      payload.id = state.templates[idx].id;
+      state.templates[idx] = payload;
+    } else {
+      payload.id = uid();
+      state.templates.push(payload);
+    }
+    persistTemplates();
+    renderTemplates();
+    toast('模板已保存', 'ok');
+  });
+
+  function renderTemplates() {
+    const box = $('tplList');
+    $('tplCount').textContent = state.templates.length;
+    $('tplCount').classList.toggle('on', state.templates.length > 0);
+
+    if (!state.templates.length) {
+      box.innerHTML = '<p class="empty">还没有保存的模板</p>';
+      return;
+    }
+    box.innerHTML = state.templates.map((t) => `
+      <div class="t-item">
+        <input class="t-name" data-tpl="${t.id}" value="${esc(t.name)}" aria-label="模板名称" spellcheck="false">
+        <button type="button" class="t-btn" data-act="apply" data-tpl="${t.id}">应用</button>
+        <button type="button" class="t-btn is-danger" data-act="del" data-tpl="${t.id}">删除</button>
+        <div class="t-meta">${t.fields.length} 个字段</div>
+      </div>
+    `).join('');
+  }
+
+  $('tplList').addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-tpl]');
+    if (!inp) return;
+    const t = state.templates.find((x) => x.id === inp.dataset.tpl);
+    if (!t) return;
+    const v = inp.value.trim();
+    if (!v) { toast('模板名称不能为空', 'warn'); inp.value = t.name; return; }
+    if (state.templates.some((x) => x.id !== t.id && x.name === v)) {
+      toast('已存在同名模板', 'err'); inp.value = t.name; return;
+    }
+    t.name = v;
+    t.updatedAt = Date.now();
+    persistTemplates();
+  });
+
+  $('tplList').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn || state.busy) return;
+    const id = btn.dataset.tpl;
+    const t = state.templates.find((x) => x.id === id);
+    if (!t) return;
+
+    if (btn.dataset.act === 'del') {
+      if (!confirm('确定删除模板「' + t.name + '」？')) return;
+      state.templates = state.templates.filter((x) => x.id !== id);
+      persistTemplates();
+      renderTemplates();
+      toast('模板已删除', 'ok');
+      return;
+    }
+
+    // 应用
+    state.fields = t.fields.map((f) => ({
+      id: uid(), name: f.name, x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2
+    }));
+    $('templateName').value = t.name;
+    renderFields();
+    drawOverlay();
+    updateStats();
+
+    if (!state.page) {
+      toast('字段已加载，上传样本 PDF 即可看到框选位置', 'warn');
+    } else {
+      const base = state.page.getViewport({ scale: 1 });
+      if (t.pageWidth && (Math.abs(base.width - t.pageWidth) > 1 || Math.abs(base.height - t.pageHeight) > 1)) {
+        toast('注意：当前 PDF 页面尺寸与模板不一致，提取结果可能偏移', 'warn');
+      } else {
+        toast('模板已应用', 'ok');
+      }
+    }
+  });
+
+  /* =========================================================
+   * 9. 文件导入
+   * ========================================================= */
+  $('sampleInput').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) loadSampleFile(f);
+    e.target.value = '';
+  });
+
+  $('pdfInput').addEventListener('change', (e) => {
+    addFiles(e.target.files);
+    e.target.value = '';
+  });
+
+  const dz = $('dropzone');
+  dz.addEventListener('click', () => { if (!state.busy) $('pdfInput').click(); });
+  dz.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!state.busy) $('pdfInput').click();
+    }
+  });
+
+  const samplePick = $('samplePick');
+  if (samplePick) {
+    samplePick.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        $('sampleInput').click();
+      }
+    });
+  }
+  ['dragenter', 'dragover'].forEach((ev) => {
+    dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach((ev) => {
+    dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('over'); });
+  });
+  dz.addEventListener('drop', (e) => {
+    if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+  });
+
+  function addFiles(list) {
+    if (!list || !list.length) return;
+    const pdfs = Array.from(list).filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    if (!pdfs.length) { toast('请选择 PDF 文件', 'warn'); return; }
+
+    let added = 0, dup = 0;
+    pdfs.forEach((f) => {
+      const exist = state.files.some((x) => x.name === f.name && x.size === f.size);
+      if (exist) { dup++; return; }
+      state.files.push(f);
+      state.fileStatus.push('pending');
+      added++;
+    });
+
+    renderFiles();
+    updateStats();
+    updateButtons();
+
+    if (added) toast('已添加 ' + added + ' 个文件' + (dup ? '，跳过 ' + dup + ' 个重复' : ''), 'ok');
+    else if (dup) toast('这些文件已经在列表里了', 'warn');
+  }
+
+  function renderFiles() {
+    const box = $('fileList');
+    $('fileCount').textContent = state.files.length;
+    $('fileCount').classList.toggle('on', state.files.length > 0);
+
+    if (!state.files.length) {
+      box.innerHTML = '<p class="empty">还没有导入文件</p>';
+      return;
+    }
+    box.innerHTML = state.files.map((f, i) => {
+      const st = state.fileStatus[i] || 'pending';
+      const cls = st === 'done' ? ' done' : (st === 'err' ? ' err' : '');
+      return `<div class="file-row${cls}">
+        <span class="dot"></span>
+        <span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>
+        <span class="fsize">${fmtSize(f.size)}</span>
+      </div>`;
+    }).join('');
+  }
+
+  $('clearFiles').addEventListener('click', () => {
+    if (state.busy) return;
+    state.files = [];
+    state.fileStatus = [];
+    renderFiles();
+    updateStats();
+    updateButtons();
+  });
+
+  /* =========================================================
+   * 10. 核心：单文件提取
+   * ========================================================= */
+
+  /**
+   * 把一页的文字拆成"单字符 + 中心点 PDF 坐标"
+   * disableCombineTextItems: true 让 PDF.js 尽量返回细粒度的文本项，
+   * 再按 item.width / 字符数 估算每个字符的推进宽度，得到每个字符的中心点。
+   */
+  function buildChars(textContent, vp) {
+    const chars = [];
+    const items = textContent.items || [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const str = item.str;
+      if (!str || !item.transform) continue;
+
+      // 文本矩阵叠加 viewport 变换 → 得到在 viewport 像素空间的变换
+      const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
+      const fontH = Math.hypot(tx[2], tx[3]) || 10;          // 字号（viewport px）
+      const len = str.length;
+      const totalW = (item.width || 0) * vp.scale;            // 整段宽度（viewport px）
+      const charW = len > 0 ? totalW / len : 0;
+
+      for (let k = 0; k < len; k++) {
+        const ch = str[k];
+        if (ch === '\n' || ch === '\r') continue;
+
+        // 字符中心点（viewport 像素，y 向下）
+        const cx = tx[4] + charW * (k + 0.5);
+        const cy = tx[5] - fontH * 0.5;                        // 基线往上半行 → 字符中心
+
+        // 转成 PDF 用户坐标（左下原点），与画框用的坐标系完全一致
+        const pt = vp.convertToPdfPoint(cx, cy);
+
+        chars.push({
+          ch: ch,
+          x: pt[0],
+          y: pt[1],
+          w: charW / vp.scale,      // 宽高也换算回 PDF 单位
+          h: fontH / vp.scale
+        });
+      }
+    }
+    return chars;
+  }
+
+  /** 框内字符 → 按 y 聚类成行 → 行内按 x 排序拼接 */
+  function collectFieldText(chars, field) {
+    const inside = chars.filter((c) =>
+      c.x >= field.x1 && c.x <= field.x2 && c.y >= field.y1 && c.y <= field.y2
+    );
+    if (!inside.length) return '';
+
+    // PDF 坐标 y 越大越靠上，按 y 降序即从上到下
+    inside.sort((a, b) => b.y - a.y);
+
+    const lines = [];
+    for (let i = 0; i < inside.length; i++) {
+      const c = inside[i];
+      const tol = Math.max(1.2, (c.h || 10) * 0.55);
+      let line = null;
+      for (let j = 0; j < lines.length; j++) {
+        if (Math.abs(lines[j].y - c.y) <= Math.max(lines[j].tol, tol)) { line = lines[j]; break; }
+      }
+      if (!line) {
+        line = { y: c.y, tol: tol, items: [] };
+        lines.push(line);
+      }
+      line.items.push(c);
+    }
+
+    lines.sort((a, b) => b.y - a.y);
+
+    const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      const t = joinLine(lines[i].items);
+      if (t) out.push(t);
+    }
+    return out.join(' ');
+  }
+
+  /** 行内按 x 升序拼接；字符间空隙较大时补一个空格 */
+  function joinLine(items) {
+    items.sort((a, b) => a.x - b.x);
+    let s = '';
+    for (let i = 0; i < items.length; i++) {
+      const c = items[i];
+      if (i > 0) {
+        const p = items[i - 1];
+        const gap = (c.x - c.w / 2) - (p.x + p.w / 2);
+        const threshold = Math.max(1, (p.h || 10) * 0.35);
+        if (gap > threshold && !/\s/.test(c.ch) && !/\s/.test(p.ch)) s += ' ';
+      }
+      s += c.ch;
+    }
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
+  async function extractFromFile(file, fields) {
+    const data = new Uint8Array(await file.arrayBuffer());
+    const doc = await pdfjsLib.getDocument({
+      data: data,
+      cMapUrl: CMAP_URL,
+      cMapPacked: true,
+      standardFontDataUrl: STD_FONT_URL
+    }).promise;
+
+    try {
+      const page = await doc.getPage(1);                       // 只处理第 1 页
+      const vp = page.getViewport({ scale: 1 });               // 提取用 scale=1，坐标就是 PDF 单位
+      const textContent = await page.getTextContent({ disableCombineTextItems: true });
+      const chars = buildChars(textContent, vp);
+
+      if (!chars.length) {
+        throw new Error('该 PDF 第 1 页没有文字层（可能是扫描件）');
+      }
+      return fields.map((f) => collectFieldText(chars, f));
+    } finally {
+      try { doc.destroy(); } catch (e) {}
+    }
+  }
+
+  /* =========================================================
+   * 11. 批量提取流程
+   * ========================================================= */
+  $('startBtn').addEventListener('click', startExtract);
+
+  async function startExtract() {
+    if (state.busy) return;
+    if (!window.pdfjsLib) { toast('PDF.js 未加载，无法提取', 'err'); return; }
+
+    const names = state.fields.map((f) => f.name.trim());
+    if (!names.length) { toast('请先在「创作模板」中画框创建字段', 'warn'); return; }
+    if (names.some((n) => !n)) { toast('字段名不能为空', 'warn'); return; }
+    if (new Set(names).size !== names.length) { toast('字段名重复，请先修改字段名', 'err'); return; }
+    if (!state.files.length) { toast('请先导入待处理的 PDF', 'warn'); return; }
+
+    const fields = state.fields.map((f) => ({
+      name: f.name.trim(), x1: f.x1, y1: f.y1, x2: f.x2, y2: f.y2
+    }));
+
+    state.busy = true;
+    state.rows = [];
+    state.headers = ['文件名'].concat(names);
+    state.fileStatus = state.files.map(() => 'pending');
+    renderFiles();
+    updateButtons();
+
+    $('progressWrap').hidden = false;
+    setProgress(0, state.files.length, '');
+
+    let hasError = false;
+    const total = state.files.length;
+
+    for (let i = 0; i < total; i++) {
+      const file = state.files[i];
+      setProgress(i, total, '正在处理：' + file.name);
+
+      const row = { '文件名': file.name };
+      try {
+        const values = await extractFromFile(file, fields);
+        names.forEach((n, k) => { row[n] = values[k]; });
+        state.fileStatus[i] = 'done';
+      } catch (err) {
+        hasError = true;
+        state.fileStatus[i] = 'err';
+        row['错误'] = (err && err.message) ? err.message : String(err);
+        names.forEach((n) => { if (!(n in row)) row[n] = ''; });
+      }
+
+      state.rows.push(row);
+      renderFiles();
+      renderResultTable();
+      setProgress(i + 1, total, '已处理：' + file.name);
+      await tick();   // 让出主线程，进度条才能动
+    }
+
+    if (hasError && state.headers.indexOf('错误') === -1) state.headers.push('错误');
+
+    state.busy = false;
+    updateButtons();
+    renderResultTable();
+    updateStats();
+
+    const okCount = state.fileStatus.filter((s) => s === 'done').length;
+    const errCount = total - okCount;
+    toast('提取完成：成功 ' + okCount + ' 个' + (errCount ? '，失败 ' + errCount + ' 个' : ''), errCount ? 'warn' : 'ok');
+  }
+
+  function setProgress(done, total, text) {
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    $('progressFill').style.width = pct + '%';
+    const track = $('progressBar');
+    track.setAttribute('aria-valuenow', String(pct));
+    if (total) track.setAttribute('aria-valuetext', `${done}/${total} 个文件`);
+    $('progressText').textContent = text
+      ? `${text}（${done}/${total}）`
+      : `准备中…（0/${total}）`;
+  }
+
+  /* =========================================================
+   * 12. 结果表格
+   * ========================================================= */
+  function renderResultTable() {
+    const wrap = $('resultTable');
+    const meta = $('resultMeta');
+
+    if (!state.rows.length) {
+      wrap.innerHTML = '<div class="table-empty">完成批量提取后，结果会显示在这里</div>';
+      meta.textContent = '还没有提取结果';
+      return;
+    }
+
+    const headers = state.headers.length ? state.headers : Object.keys(state.rows[0]);
+
+    let html = '<table><thead><tr>';
+    headers.forEach((h) => { html += '<th>' + esc(h) + '</th>'; });
+    html += '</tr></thead><tbody>';
+
+    state.rows.forEach((r) => {
+      html += '<tr>';
+      headers.forEach((h) => {
+        const v = r[h] == null ? '' : String(r[h]);
+        const cls = h === '错误' && v ? ' class="cell-err"' : '';
+        html += '<td' + cls + ' title="' + esc(v) + '">' + esc(v) + '</td>';
+      });
+      html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+
+    const errCount = state.rows.filter((r) => r['错误']).length;
+    meta.textContent = `共 ${state.rows.length} 行 · ${headers.length - 1} 个字段`
+      + (errCount ? ` · ${errCount} 行异常` : '');
+  }
+
+  $('clearRows').addEventListener('click', () => {
+    if (state.busy) return;
+    state.rows = [];
+    state.headers = [];
+    renderResultTable();
+    updateStats();
+    toast('结果已清空', 'ok');
+  });
+
+  /* =========================================================
+   * 13. 导出 Excel
+   * ========================================================= */
+  $('exportBtn').addEventListener('click', () => {
+    if (!state.rows.length) { toast('没有可导出的结果', 'warn'); return; }
+    if (typeof XLSX === 'undefined') {
+      toast('Excel 组件（SheetJS）加载失败，请检查网络后刷新页面', 'err');
+      return;
+    }
+
+    const headers = state.headers.length ? state.headers : Object.keys(state.rows[0]);
+    const data = state.rows.map((r) => {
+      const o = {};
+      headers.forEach((h) => { o[h] = r[h] == null ? '' : r[h]; });
+      return o;
+    });
+
+    try {
+      const ws = XLSX.utils.json_to_sheet(data, { header: headers });
+      ws['!cols'] = headers.map((h) => ({
+        wch: h === '文件名' ? 32 : (h === '错误' ? 26 : 18)
+      }));
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '提取结果');
+      XLSX.writeFile(wb, 'PDF字段提取_' + stamp() + '.xlsx');
+      toast('Excel 已导出', 'ok');
+    } catch (err) {
+      console.error(err);
+      toast('导出失败：' + (err && err.message ? err.message : err), 'err');
+    }
+  });
+
+  /* =========================================================
+   * 14. 统一状态刷新
+   * ========================================================= */
+  function updateStats() {
+    const nf = state.fields.length;
+    $('fieldCount').textContent = nf;
+    $('fieldCount').classList.toggle('on', nf > 0);
+    $('statFields').textContent = nf;
+    $('statRows').textContent = state.rows.length;
+    updateButtons();
+  }
+
+  function updateButtons() {
+    const hasFields = state.fields.length > 0;
+    const hasFiles = state.files.length > 0;
+    const hasRows = state.rows.length > 0;
+
+    $('startBtn').disabled = state.busy || !hasFields || !hasFiles;
+    $('startBtnLabel').textContent = state.busy ? '正在提取…' : '开始批量提取';
+
+    $('clearFiles').disabled = state.busy || !hasFiles;
+    $('exportBtn').disabled = state.busy || !hasRows;
+    $('clearRows').disabled = state.busy || !hasRows;
+    $('undoField').disabled = state.busy || !hasFields;
+    $('clearFields').disabled = state.busy || !hasFields;
+    $('saveTemplate').disabled = !hasFields;
+  }
+
+  /* =========================================================
+   * 15. 窗口尺寸变化 → 重绘（保持清晰与坐标一致）
+   * ========================================================= */
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (state.page) renderPage();
+      else resizeOverlay();
+    }, 220);
+  });
+
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => { resizeOverlay(); });
+    ro.observe($('canvasStage'));
+  }
+
+  /* =========================================================
+   * 16. 初始化
+   * ========================================================= */
+  loadTemplates();
+  renderTemplates();
+  renderFields();
+  renderFiles();
+  renderResultTable();
+  updateStats();
+  updateButtons();
+
+  window.addEventListener('beforeunload', (e) => {
+    if (state.busy) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+})();
+</script>
+</body>
+</html>
